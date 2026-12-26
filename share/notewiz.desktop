@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Notewiz
+Comment=Live MIDI notation that scrolls as you play
+Exec=notewiz
+Icon=notewiz
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=MIDI;notation;score;MuseScore;
+StartupWMClass=Notewiz

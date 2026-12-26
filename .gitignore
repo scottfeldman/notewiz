@@ -1,0 +1,7 @@
+/notewiz
+/bin/
+*.test
+*.png
+!share/*.png
+.idea/
+.vscode/
