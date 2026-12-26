@@ -2,7 +2,7 @@
 
 Live MIDI notation for Omarchy. Play a keyboard and the grand staff writes itself, scrolling as the music arrives.
 
-![Demo score](share/screenshot.png)
+![Demo score](share/nw1-demo.png)
 
 ## Run
 
