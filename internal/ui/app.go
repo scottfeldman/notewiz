@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/app"
@@ -63,6 +64,7 @@ type App struct {
 	portBtns   []widget.Clickable
 	helpBtn    widget.Clickable
 	list       layout.List
+	lastMidi   atomic.Int64
 }
 
 func Run(demo bool, portID string) error {
@@ -182,6 +184,7 @@ func (a *App) midiLoop() {
 			continue
 		}
 		now := time.Now()
+		a.lastMidi.Store(now.UnixNano())
 		if ev.On {
 			a.cap.NoteOn(ev.Note, now)
 		} else {
@@ -264,13 +267,53 @@ func (a *App) handleKeys(gtx layout.Context) {
 }
 
 func (a *App) layout(gtx layout.Context) layout.Dimensions {
-	paint.Fill(gtx.Ops, a.theme.Background)
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(a.toolbar),
-		layout.Rigid(a.portRow),
-		layout.Flexed(1, a.scoreView),
-		layout.Rigid(a.statusBar),
+	a.drawChassis(gtx)
+	return layout.Inset{Left: 22, Right: 22, Top: 10, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(a.header),
+			layout.Rigid(spacerH(8)),
+			layout.Rigid(a.toolbar),
+			layout.Rigid(a.portRow),
+			layout.Flexed(1, a.scoreView),
+			layout.Rigid(a.keybed),
+			layout.Rigid(a.statusBar),
+		)
+	})
+}
+
+func (a *App) header(gtx layout.Context) layout.Dimensions {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := a.silkLabel("NOTEWIZ", 20, silk)
+					l.Font.Weight = font.Bold
+					return l.Layout(gtx)
+				}),
+				layout.Rigid(a.silkLabel("NW-1   LIVE SCORE", 11, silkDim).Layout),
+			)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 1)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return a.drawLED(gtx, true, ledGreen, faceHi)
+				}),
+				layout.Rigid(spacer(6)),
+				layout.Rigid(a.silkLabel("POWER", 10, silkDim).Layout),
+			)
+		}),
 	)
+}
+
+func (a *App) midiHot() bool {
+	ns := a.lastMidi.Load()
+	if ns == 0 {
+		return false
+	}
+	return time.Since(time.Unix(0, ns)) < 180*time.Millisecond
 }
 
 // clickThen runs the handler before the button is drawn. Gio's button layout
@@ -282,78 +325,107 @@ func clickThen(gtx layout.Context, btn *widget.Clickable, fn func()) {
 }
 
 func (a *App) toolbar(gtx layout.Context) layout.Dimensions {
-	return layout.Inset{Top: 10, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		rec := "Record"
-		if a.cap.Recording() {
-			rec = "Pause"
-		}
-		follow := "Follow"
-		if a.follow {
-			follow = "Following"
-		}
-		clickThen(gtx, &a.recordBtn, a.cap.Toggle)
-		clickThen(gtx, &a.clearBtn, func() {
-			a.cap.Clear()
-			a.imgVer = -1
-		})
-		clickThen(gtx, &a.followBtn, func() { a.follow = !a.follow })
-		clickThen(gtx, &a.bpmDown, func() {
-			a.cap.SetTempo(a.cap.Tempo() - 4)
-			a.imgVer = -1
-		})
-		clickThen(gtx, &a.bpmUp, func() {
-			a.cap.SetTempo(a.cap.Tempo() + 4)
-			a.imgVer = -1
-		})
-		clickThen(gtx, &a.meterBtn, func() {
-			beats, _ := a.cap.Meter()
-			if beats == 4 {
-				a.cap.SetMeter(3, 4)
-			} else {
-				a.cap.SetMeter(4, 4)
-			}
-			a.imgVer = -1
-		})
-		clickThen(gtx, &a.refreshBtn, a.refreshPorts)
-		clickThen(gtx, &a.helpBtn, func() { a.help = !a.help })
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(material.H6(a.th, "Notewiz").Layout),
-			layout.Rigid(spacer(16)),
-			layout.Rigid(a.button(&a.recordBtn, rec, true).Layout),
-			layout.Rigid(spacer(8)),
-			layout.Rigid(a.button(&a.clearBtn, "Clear", false).Layout),
-			layout.Rigid(spacer(8)),
-			layout.Rigid(a.button(&a.followBtn, follow, a.follow).Layout),
-			layout.Rigid(spacer(16)),
-			layout.Rigid(a.button(&a.bpmDown, "−", false).Layout),
-			layout.Rigid(spacer(6)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := material.Body1(a.th, fmt.Sprintf("%.0f BPM", a.cap.Tempo()))
-				l.Color = a.theme.Foreground
-				return l.Layout(gtx)
-			}),
-			layout.Rigid(spacer(6)),
-			layout.Rigid(a.button(&a.bpmUp, "+", false).Layout),
-			layout.Rigid(spacer(12)),
-			layout.Rigid(a.button(&a.meterBtn, a.cap.MeterLabel(), false).Layout),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Min} }),
-			layout.Rigid(a.button(&a.refreshBtn, "Refresh MIDI", false).Layout),
-			layout.Rigid(spacer(8)),
-			layout.Rigid(a.button(&a.helpBtn, "?", false).Layout),
-		)
+	rec := "REC"
+	recording := a.cap.Recording()
+	if recording {
+		rec = "PAUSE"
+	}
+	follow := "FOLLOW"
+	clickThen(gtx, &a.recordBtn, a.cap.Toggle)
+	clickThen(gtx, &a.clearBtn, func() {
+		a.cap.Clear()
+		a.imgVer = -1
 	})
+	clickThen(gtx, &a.followBtn, func() { a.follow = !a.follow })
+	clickThen(gtx, &a.bpmDown, func() {
+		a.cap.SetTempo(a.cap.Tempo() - 4)
+		a.imgVer = -1
+	})
+	clickThen(gtx, &a.bpmUp, func() {
+		a.cap.SetTempo(a.cap.Tempo() + 4)
+		a.imgVer = -1
+	})
+	clickThen(gtx, &a.meterBtn, func() {
+		beats, _ := a.cap.Meter()
+		if beats == 4 {
+			a.cap.SetMeter(3, 4)
+		} else {
+			a.cap.SetMeter(4, 4)
+		}
+		a.imgVer = -1
+	})
+	clickThen(gtx, &a.refreshBtn, a.refreshPorts)
+	clickThen(gtx, &a.helpBtn, func() { a.help = !a.help })
+
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			defer clip.Rect{Max: gtx.Constraints.Min}.Push(gtx.Ops).Pop()
+			paint.Fill(gtx.Ops, face)
+			paint.FillShape(gtx.Ops, faceHi, clip.Rect{Max: image.Pt(gtx.Constraints.Min.X, 1)}.Op())
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.gearButton(gtx, &a.recordBtn, rec, recording, recRed)
+					}),
+					layout.Rigid(spacer(6)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.gearButton(gtx, &a.clearBtn, "CLEAR", false, silkDim)
+					}),
+					layout.Rigid(spacer(6)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.gearButton(gtx, &a.followBtn, follow, a.follow, ledGreen)
+					}),
+					layout.Rigid(spacer(14)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.gearButton(gtx, &a.bpmDown, "−", false, silkDim)
+					}),
+					layout.Rigid(spacer(6)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.lcd(gtx, "TEMPO", fmt.Sprintf("%3.0f", a.cap.Tempo()))
+					}),
+					layout.Rigid(spacer(6)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.gearButton(gtx, &a.bpmUp, "+", false, silkDim)
+					}),
+					layout.Rigid(spacer(12)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.meterBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return a.lcd(gtx, "METER", a.cap.MeterLabel())
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 1)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.gearButton(gtx, &a.refreshBtn, "SCAN", false, silkDim)
+					}),
+					layout.Rigid(spacer(6)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.gearButton(gtx, &a.helpBtn, "?", a.help, a.theme.Accent)
+					}),
+				)
+			})
+		},
+	)
 }
 
 func (a *App) portRow(gtx layout.Context) layout.Dimensions {
 	if a.demo {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := material.Body2(a.th, "MIDI")
-				l.Color = a.theme.Muted
-				return l.Layout(gtx)
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.drawLED(gtx, a.midiHot(), lcdFg, lcdDim)
+					}),
+					layout.Rigid(spacer(6)),
+					layout.Rigid(a.silkLabel("MIDI IN", 11, silkDim).Layout),
+				)
 			}),
 			layout.Rigid(spacer(10)),
 		}
@@ -374,7 +446,9 @@ func (a *App) portRow(gtx layout.Context) layout.Dimensions {
 			})
 			active := a.hasPort && p.ID() == a.port.ID()
 			children = append(children,
-				layout.Rigid(a.button(&a.portBtns[i], p.Label(), active).Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return a.gearButton(gtx, &a.portBtns[i], p.ClientName, active, ledGreen)
+				}),
 				layout.Rigid(spacer(6)),
 			)
 		}
@@ -406,7 +480,7 @@ func (a *App) scoreView(gtx layout.Context) layout.Dimensions {
 			ShowCursor: a.cap.Recording() || a.demo,
 			Accent:     a.theme.Accent,
 		})
-		img, err := raster.Render(lay, a.theme.Background)
+		img, err := raster.Render(lay, well)
 		if err != nil {
 			a.err = err.Error()
 		} else {
@@ -422,19 +496,35 @@ func (a *App) scoreView(gtx layout.Context) layout.Dimensions {
 		}
 	}
 
-	return layout.Inset{Left: 8, Right: 8, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		a.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-			if a.scoreImg == nil {
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-			}
-			img := widget.Image{Src: a.imgOp, Fit: widget.Unscaled, Position: layout.NW}
-			return img.Layout(gtx)
-		})
-		if a.help {
-			a.drawHelp(gtx)
-		}
-		return layout.Dimensions{Size: gtx.Constraints.Max}
+	return layout.Inset{Top: 4, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
+				paint.Fill(gtx.Ops, wellRim)
+				inner := clip.Rect{Min: image.Pt(2, 2), Max: image.Pt(sz.X-2, sz.Y-2)}.Push(gtx.Ops)
+				paint.Fill(gtx.Ops, well)
+				inner.Pop()
+				paint.FillShape(gtx.Ops, groove, clip.Rect{Min: image.Pt(2, 2), Max: image.Pt(sz.X-2, 4)}.Op())
+				return layout.Dimensions{Size: sz}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(unit.Dp(6)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+					a.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+						if a.scoreImg == nil {
+							return layout.Dimensions{Size: gtx.Constraints.Max}
+						}
+						img := widget.Image{Src: a.imgOp, Fit: widget.Unscaled, Position: layout.NW}
+						return img.Layout(gtx)
+					})
+					if a.help {
+						a.drawHelp(gtx)
+					}
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				})
+			},
+		)
 	})
 }
 
@@ -460,37 +550,61 @@ func (a *App) scrollToCursor(lay engrave.Layout, viewH float32) {
 }
 
 func (a *App) statusBar(gtx layout.Context) layout.Dimensions {
-	return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: 6, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		msg := a.status
 		if a.hasPort {
-			msg = a.port.Label() + "  ·  " + a.status
+			msg = a.port.ClientName + "   " + a.status
 		}
+		note := "---"
 		if n := a.cap.LastNote(); n >= 0 && !a.demo {
-			msg += "  ·  " + score.NoteName(n)
+			note = score.NoteName(n)
 		}
 		if a.err != "" {
 			msg = a.err
 		}
-		l := material.Body2(a.th, msg+"    Space record   C clear   F follow   ? help   Q quit")
-		if a.err != "" {
-			l.Color = color.NRGBA{R: 237, G: 91, B: 90, A: 255}
-		} else {
-			l.Color = a.theme.Muted
-		}
-		return l.Layout(gtx)
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.drawLED(gtx, a.cap.Recording(), recRed, recDim)
+			}),
+			layout.Rigid(spacer(6)),
+			layout.Rigid(a.silkLabel("REC", 10, silkDim).Layout),
+			layout.Rigid(spacer(12)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.lcd(gtx, "NOTE", note)
+			}),
+			layout.Rigid(spacer(12)),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				col := silkDim
+				if a.err != "" {
+					col = recRed
+				}
+				l := a.silkLabel(msg, 11, col)
+				return l.Layout(gtx)
+			}),
+			layout.Rigid(a.silkLabel("SPACE  C  F  ?", 10, silkDim).Layout),
+		)
 	})
 }
 
 func (a *App) drawHelp(gtx layout.Context) {
-	paint.FillShape(gtx.Ops, color.NRGBA{A: 180}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+	paint.FillShape(gtx.Ops, color.NRGBA{A: 200}, clip.Rect{Max: gtx.Constraints.Max}.Op())
 	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(unit.Dp(24)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			txt := "Notewiz live notation\n\nSpace / R   start or pause\nC           clear the score\nF           follow the writing cursor\n+ / −       zoom\n?           this help\nQ           quit\n\nPlay in time with the BPM. MIDI is subscribed through ALSA/PipeWire,\nso another app can keep the same keyboard."
-			l := material.Body1(a.th, txt)
-			l.Color = a.theme.Foreground
-			l.Font.Weight = font.Medium
-			return l.Layout(gtx)
-		})
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				defer clip.Rect{Max: gtx.Constraints.Min}.Push(gtx.Ops).Pop()
+				paint.Fill(gtx.Ops, face)
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(unit.Dp(22)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					txt := "NOTEWIZ\n\nSPACE / R    start or pause\nC            clear the score\nF            follow the writing cursor\n+ / −        zoom\n?            this panel\nQ            quit\n\nPlay in time with the tempo display.\nMIDI stays shared with other apps."
+					l := material.Body1(a.th, txt)
+					l.Color = silk
+					l.Font.Typeface = "Go Mono"
+					return l.Layout(gtx)
+				})
+			},
+		)
 	})
 }
 

@@ -61,6 +61,13 @@ func (c *Capture) LastNote() int {
 	return c.lastNote
 }
 
+func (c *Capture) Held(note int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.held[note]
+	return ok
+}
+
 func (c *Capture) Tempo() float64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
