@@ -160,7 +160,7 @@ func spacerH(dp float32) layout.Widget {
 	}
 }
 
-// keybed draws the C2–G4 span of a 32-key controller. Held notes light amber.
+// keybed draws a full piano, A0–C8. Held notes light amber.
 func (a *App) keybed(gtx layout.Context) layout.Dimensions {
 	h := gtx.Dp(62)
 	w := gtx.Constraints.Max.X
@@ -171,14 +171,14 @@ func (a *App) keybed(gtx layout.Context) layout.Dimensions {
 	paint.FillShape(gtx.Ops, faceHi, clip.Rect{Max: image.Pt(w, 1)}.Op())
 	paint.FillShape(gtx.Ops, groove, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
-	const lo, hi = 36, 67 // C2–G4, 32 keys
+	const lo, hi = 21, 108 // A0–C8, 88 keys
 	whites := 0
 	for n := lo; n <= hi; n++ {
 		if isWhite(n) {
 			whites++
 		}
 	}
-	pad := gtx.Dp(8)
+	pad := gtx.Dp(4)
 	top := gtx.Dp(8)
 	bottom := h - gtx.Dp(7)
 	inner := w - pad*2
